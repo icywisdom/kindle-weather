@@ -15,6 +15,7 @@
 - **完整容错**：NMC `9999` 占位值过滤（无预警/无现象）、`微风` 风力换算、缺数据字段跳过、失败保留 stale 缓存图并提示。
 - **低电量提示**：电量 <20% 且未充电时底栏变黑底白字警示；状态栏同步显示电量/充电。
 - **1 位小数显示**：温度（当前/体感/今日及 3 天高低温）统一 `x.x°C`，风速 `x.xm/s`。
+- **补充信息**：右侧体感下方显示湿度（`湿度 22%`）；风向行追加 `日出 07:34  日落 16:55`；顶部日期行显示当前节气（`12月25日 周五 · 冬至   电量 96%`）。
 
 ## 架构
 
@@ -119,12 +120,14 @@ launchctl bootout gui/$(id -u)/com.kindle-weather.dashboard
 
 - 接口：`GET https://www.nmc.cn/rest/weather?stationid=WgwUa`（带浏览器 UA 与 `Referer: https://www.nmc.cn/`）。这是 nmc.cn 网站自用 JSON，**非正式开放 API**：请低频、缓存并在失败时保留上次画面；不要高频轮询。
 - 实况 `data.real`：`publish_time`、`weather.{temperature, feelst, humidity, info, img}`、`wind.{direct, degree, power, speed}`、`warn.{signaltype, signallevel, alert}`。
+- 湿度取 `weather.humidity`（四舍五入为整数百分比）；日出/日落取 `sunriseSunset.sunrise` / `.sunset`（`YYYY-MM-DD HH:MM` → `HH:MM`）。字段缺失或为 `9999` 时对应项不显示。
+- 当前节气由服务端内置的 24 节气日期表（2020–2040，北京时间日期）确定，在交节当天切换；超出表范围或数据缺失时不显示。表由寿星天文历（sxtwl）生成并与 lunar_python 交叉校验（0 差异），例如 2026 年冬至为 12-22、2027 年小寒为 01-05。
 - 预报 `data.predict.detail[]`（7 天）：`date`、`day/night.weather.{info, temperature}`、`day/night.wind`、`precipitation`；画面取前 3 天（高=白天温度、低=夜间温度）。
 - **更新频率**：实测单站实况约每 5 分钟滚动一档（`publish_time` 以 5 分钟推进），但比当前时间滞后约 30–35 分钟；本服务每 30 分钟取一次，所以画面上的“观测”时间通常比当前时间晚约 35–65 分钟。画面右下“观测”取 `real.publish_time`。
 - `info`/`img` 为 `-`/`9999`（无天气现象）时回退到今日白天预报状况。
 - `warn` 在无预警时会把 `alert`、`signaltype`、`signallevel` 全部填成 `9999`；必须将 `9999` 视为空，否则会拼出 `99999999预警`。真实预警由 `signaltype + signallevel + 预警` 组成（无字段时显示“气象预警”）。
 - `wind.power` 可能是 `3级` 或 `微风`；无数字时按 `wind.speed` 查 Beaufort 表换算级数。
-- 画面格式：温度一位小数带 `°C`（`-7.1°C`），风速一位小数（`西北风2级（2.9m/s）`），降水 `x.x mm`。
+- 画面格式：温度一位小数带 `°C`（`-7.1°C`），风速一位小数（`西北风2级（2.9m/s）`），降水 `x.x mm`；湿度整数百分比（`湿度 22%`）；日出/日落 `HH:MM`；顶部日期行 `12月25日 周五 · 冬至`。
 
 ## Kindle 端
 
@@ -190,6 +193,7 @@ rm -f ~/Library/LaunchAgents/com.kindle-weather.dashboard.plist
 - 分钟时钟 1-bit 局部 `DU` 长期可能残留淡影，30 分钟一次整屏 `GC16` 刷新可清除。
 - 午夜 00:00–00:04 日期行仍显示前一天，下一次 `:05` 更新后恢复。
 - 低电量警示按每次整图更新时的电量判断，最多延迟一个刷新周期。
+- 节气表覆盖 2020–2040 年；超出范围的年份顶部不显示节气（可按同样格式扩展 `SOLAR_TERM_DATES`）。
 - 自动退出（USB 数据主机）路径未实机复测；如遇异常，用 `stop.sh` 手动恢复。
 
 ## 许可与致谢

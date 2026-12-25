@@ -163,6 +163,73 @@ def _int_temp(v, default=None):
     return _round_half(n)
 
 
+SOLAR_TERM_NAMES = [
+    "小寒", "大寒", "立春", "雨水", "惊蛰", "春分", "清明", "谷雨",
+    "立夏", "小满", "芒种", "夏至", "小暑", "大暑", "立秋", "处暑",
+    "白露", "秋分", "寒露", "霜降", "立冬", "小雪", "大雪", "冬至",
+]
+
+# Beijing-time dates (MMDD) of the 24 solar terms in the order above, 2020-2040.
+# Generated from the Shou Xing astronomical calendar (sxtwl) and cross-checked
+# against lunar_python (0 mismatches).  Years outside this table show no term.
+SOLAR_TERM_DATES = {
+    "2020": "0106 0120 0204 0219 0305 0320 0404 0419 0505 0520 0605 0621 0706 0722 0807 0822 0907 0922 1008 1023 1107 1122 1207 1221",
+    "2021": "0105 0120 0203 0218 0305 0320 0404 0420 0505 0521 0605 0621 0707 0722 0807 0823 0907 0923 1008 1023 1107 1122 1207 1221",
+    "2022": "0105 0120 0204 0219 0305 0320 0405 0420 0505 0521 0606 0621 0707 0723 0807 0823 0907 0923 1008 1023 1107 1122 1207 1222",
+    "2023": "0105 0120 0204 0219 0306 0321 0405 0420 0506 0521 0606 0621 0707 0723 0808 0823 0908 0923 1008 1024 1108 1122 1207 1222",
+    "2024": "0106 0120 0204 0219 0305 0320 0404 0419 0505 0520 0605 0621 0706 0722 0807 0822 0907 0922 1008 1023 1107 1122 1206 1221",
+    "2025": "0105 0120 0203 0218 0305 0320 0404 0420 0505 0521 0605 0621 0707 0722 0807 0823 0907 0923 1008 1023 1107 1122 1207 1221",
+    "2026": "0105 0120 0204 0218 0305 0320 0405 0420 0505 0521 0605 0621 0707 0723 0807 0823 0907 0923 1008 1023 1107 1122 1207 1222",
+    "2027": "0105 0120 0204 0219 0306 0321 0405 0420 0506 0521 0606 0621 0707 0723 0808 0823 0908 0923 1008 1023 1107 1122 1207 1222",
+    "2028": "0106 0120 0204 0219 0305 0320 0404 0419 0505 0520 0605 0621 0706 0722 0807 0822 0907 0922 1008 1023 1107 1122 1206 1221",
+    "2029": "0105 0120 0203 0218 0305 0320 0404 0420 0505 0521 0605 0621 0707 0722 0807 0823 0907 0923 1008 1023 1107 1122 1207 1221",
+    "2030": "0105 0120 0204 0218 0305 0320 0405 0420 0505 0521 0605 0621 0707 0723 0807 0823 0907 0923 1008 1023 1107 1122 1207 1222",
+    "2031": "0105 0120 0204 0219 0306 0321 0405 0420 0506 0521 0606 0621 0707 0723 0808 0823 0908 0923 1008 1023 1107 1122 1207 1222",
+    "2032": "0106 0120 0204 0219 0305 0320 0404 0419 0505 0520 0605 0621 0706 0722 0807 0822 0907 0922 1008 1023 1107 1122 1206 1221",
+    "2033": "0105 0120 0203 0218 0305 0320 0404 0420 0505 0521 0605 0621 0707 0722 0807 0823 0907 0923 1008 1023 1107 1122 1207 1221",
+    "2034": "0105 0120 0204 0218 0305 0320 0405 0420 0505 0521 0605 0621 0707 0723 0807 0823 0907 0923 1008 1023 1107 1122 1207 1222",
+    "2035": "0105 0120 0204 0219 0306 0321 0405 0420 0505 0521 0606 0621 0707 0723 0807 0823 0908 0923 1008 1023 1107 1122 1207 1222",
+    "2036": "0106 0120 0204 0219 0305 0320 0404 0419 0505 0520 0605 0621 0706 0722 0807 0822 0907 0922 1008 1023 1107 1122 1206 1221",
+    "2037": "0105 0120 0203 0218 0305 0320 0404 0420 0505 0521 0605 0621 0707 0722 0807 0823 0907 0923 1008 1023 1107 1122 1207 1221",
+    "2038": "0105 0120 0204 0218 0305 0320 0405 0420 0505 0521 0605 0621 0707 0723 0807 0823 0907 0923 1008 1023 1107 1122 1207 1222",
+    "2039": "0105 0120 0204 0219 0306 0321 0405 0420 0505 0521 0606 0621 0707 0723 0807 0823 0908 0923 1008 1023 1107 1122 1207 1222",
+    "2040": "0106 0120 0204 0219 0305 0320 0404 0419 0505 0520 0605 0621 0706 0722 0807 0822 0907 0922 1008 1023 1107 1122 1206 1221",
+}
+
+
+def solar_term_for(d) -> str:
+    """Name of the solar term in effect on local date *d* (empty if unknown)."""
+    row = SOLAR_TERM_DATES.get(str(d.year))
+    if not row:
+        return ""
+    md = f"{d.month:02d}{d.day:02d}"
+    cur = ""
+    for name, term_md in zip(SOLAR_TERM_NAMES, row.split()):
+        if term_md <= md:
+            cur = name
+        else:
+            break
+    if not cur and str(d.year - 1) in SOLAR_TERM_DATES:
+        cur = "冬至"  # early January before 小寒
+    return cur
+
+
+def _hm(v) -> str:
+    """Extract HH:MM from an NMC time string, ignoring missing/sentinel values."""
+    s = str(v or "").strip()
+    if not s or s == "9999":
+        return ""
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%H:%M"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%H:%M")
+        except Exception:
+            pass
+    m = re.search(r"(\d{1,2}):(\d{2})", s)
+    if m and 0 <= int(m.group(1)) < 24:
+        return f"{int(m.group(1)):02d}:{m.group(2)}"
+    return ""
+
+
 def kind_from_info(info: str) -> str:
     s = info or ""
     if "雷" in s:
@@ -285,6 +352,13 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
         except Exception:
             pub_local = pub
 
+    hum = _num(rw.get("humidity"))
+    humidity = int(_round_half(hum)) if hum is not None else None
+    ss = real.get("sunriseSunset") or {}
+    sunrise = _hm(ss.get("sunrise"))
+    sunset = _hm(ss.get("sunset"))
+    solar_term = solar_term_for(today_date)
+
     return {
         "generated_at": now.isoformat(),
         "updated_at": now.isoformat(),
@@ -312,6 +386,10 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
             "kind": days[0]["kind"] if days else kind_from_info(rinfo),
         },
         "precip_today_mm": round((days[0]["precip_mm"] if days else 0.0), 1),
+        "humidity": humidity,
+        "sunrise": sunrise,
+        "sunset": sunset,
+        "solar_term": solar_term,
         "warn_text": warn_text,
         "days": days,
         "stale": False,
@@ -474,6 +552,9 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
     else:
         btxt = f"电量 {level}%"
     head2 = f"{now.month}月{now.day}日 {weekday}   {btxt}"
+    term = model.get("solar_term") or ""
+    if term:
+        head2 = f"{now.month}月{now.day}日 {weekday} · {term}   {btxt}"
     d.text((L, 104), head2, font=_fit_font(cfg, head2, 46, 900), fill=0, anchor="lt")
 
     # clock (kept inside CLOCK_BOX for partial updates)
@@ -501,6 +582,10 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
     feel = cur.get("feels_c")
     feel_txt = f"体感 {fmt_temp(feel)}" if feel is not None else "体感 --"
     d.text((1084, 392), feel_txt, font=_fit_font(cfg, feel_txt, 62, 300), fill=0, anchor="lt")
+    hum = model.get("humidity")
+    if hum is not None:
+        hum_txt = f"湿度 {int(hum)}%"
+        d.text((1084, 460), hum_txt, font=_fit_font(cfg, hum_txt, 56, 300), fill=0, anchor="lt")
 
     # ---- info rows
     today = model["today"]
@@ -508,6 +593,13 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
     d.text((L, 540), hi_lo, font=_fit_font(cfg, hi_lo, 78, 1100), fill=0, anchor="lt")
 
     wind_txt = wind_text(cur)
+    sun_parts = []
+    if model.get("sunrise"):
+        sun_parts.append(f"日出 {model['sunrise']}")
+    if model.get("sunset"):
+        sun_parts.append(f"日落 {model['sunset']}")
+    if sun_parts:
+        wind_txt += "    " + "  ".join(sun_parts)
     d.text((L, 650), wind_txt, font=_fit_font(cfg, wind_txt, 58, 1280), fill=0, anchor="lt")
 
     rain_txt = f"今日降水 {float(model.get('precip_today_mm', 0.0)):.1f} mm"
@@ -946,6 +1038,10 @@ def cmd_preview(args, cfg: dict):
             "wind": wind_text(model["current"]),
             "precip_today": model.get("precip_today_mm"),
             "warning": model.get("warn_text"),
+            "humidity": model.get("humidity"),
+            "sunrise": model.get("sunrise"),
+            "sunset": model.get("sunset"),
+            "solar_term": model.get("solar_term"),
             "publish": model.get("publish_time"),
             "days": [(x["label"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"])) for x in model["days"]],
         },

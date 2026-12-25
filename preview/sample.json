@@ -25,6 +25,10 @@
     "kind": "clear"
   },
   "precip_today_mm": 0.0,
+  "humidity": 20,
+  "sunrise": "07:34",
+  "sunset": "16:55",
+  "solar_term": "冬至",
   "warn_text": "寒潮蓝色预警",
   "days": [
     {
