@@ -1,0 +1,8 @@
+server/config.json
+server/state/
+server/www/
+server/__pycache__/
+**/__pycache__/
+*.pyc
+venv/
+.DS_Store

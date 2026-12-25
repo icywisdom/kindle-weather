@@ -1,0 +1,20 @@
+{
+  "location_label": "北京 · 丰台",
+  "lat": 39.84,
+  "lon": 116.41,
+  "model": "nmc",
+  "days": 3,
+  "timezone": "Asia/Shanghai",
+  "port": 8085,
+  "refresh_minute": 5,
+  "refresh_every_minutes": 30,
+  "clock_updates": true,
+  "font": "fonts/NotoSansCJK-Bold.ttc",
+  "state_dir": "state",
+  "www_dir": "www",
+  "user_agent": "Mozilla/5.0 (kindle-weather-dashboard)",
+  "kindle_rotation": "cw90",
+  "source": "nmc",
+  "nmc_station": "WgwUa",
+  "nmc_base": "https://www.nmc.cn/rest/weather"
+}

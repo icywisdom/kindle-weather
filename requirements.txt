@@ -1,0 +1,3 @@
+Pillow>=9.0
+# Only needed for the self-check in server/gen_clock_tiles.py
+numpy>=1.21

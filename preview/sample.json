@@ -1,0 +1,68 @@
+{
+  "generated_at": "2026-12-25T12:05:00+08:00",
+  "updated_at": "2026-12-25T12:05:00+08:00",
+  "location": "北京 · 丰台",
+  "source": "NMC",
+  "model": "NMC",
+  "station": "WgwUa",
+  "publish_time": "12-25 11:10",
+  "ref_time": "12-25 11:10",
+  "current": {
+    "temp_c": -5.0,
+    "feels_c": -10.5,
+    "wind_direct": "西北风",
+    "wind_power": "3级",
+    "wind_speed": 4.1,
+    "wind_dir_deg": 343.0,
+    "text": "晴",
+    "kind": "clear"
+  },
+  "today": {
+    "tmax_c": -4,
+    "tmin_c": -10,
+    "precip_mm": 0.0,
+    "text": "晴",
+    "kind": "clear"
+  },
+  "precip_today_mm": 0.0,
+  "warn_text": "寒潮蓝色预警",
+  "days": [
+    {
+      "date": "2026-12-25",
+      "month": 12,
+      "day": 25,
+      "weekday": "周五",
+      "label": "今天",
+      "text": "晴",
+      "kind": "clear",
+      "tmax_c": -4,
+      "tmin_c": -10,
+      "precip_mm": 0.0
+    },
+    {
+      "date": "2026-12-26",
+      "month": 12,
+      "day": 26,
+      "weekday": "周六",
+      "label": "明天",
+      "text": "晴",
+      "kind": "clear",
+      "tmax_c": -1,
+      "tmin_c": -9,
+      "precip_mm": 0.0
+    },
+    {
+      "date": "2026-12-27",
+      "month": 12,
+      "day": 27,
+      "weekday": "周日",
+      "label": "后天",
+      "text": "多云",
+      "kind": "partly",
+      "tmax_c": 3,
+      "tmin_c": -7,
+      "precip_mm": 0.0
+    }
+  ],
+  "stale": false
+}
