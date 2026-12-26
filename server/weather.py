@@ -309,7 +309,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
         if not info or tmax is None or tmin is None:
             continue
         delta = (dt.date() - today_date).days
-        label = {0: "今天", 1: "明天", 2: "后天"}.get(delta, ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][dt.weekday()])
+        label = {0: "今天", 1: "明天", 2: "后天", 3: "大后天"}.get(delta, ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][dt.weekday()])
         days.append(
             {
                 "date": date_s,
@@ -324,15 +324,16 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
                 "precip_mm": _num(item.get("precipitation"), 0.0) or 0.0,
             }
         )
-    upcoming = [x for x in days if x["date"] >= today_date.isoformat()]
-    if upcoming:
-        days = upcoming
-    days = days[: int(cfg.get("days", 3))]
+    # Bottom strip: the next N days strictly after today (明天/后天/大后天).
+    # Keep today's forecast separately for the 今日 最高/最低 row.
+    today_entry = next((x for x in days if x["date"] == today_date.isoformat()), None)
+    days = [x for x in days if x["date"] > today_date.isoformat()][: int(cfg.get("days", 3))]
+    base = today_entry or (days[0] if days else None)
 
     rt = _num(rw.get("temperature"))
     rinfo = (rw.get("info") or "").strip()
     if rinfo in ("", "-", "9999"):
-        rinfo = days[0]["text"] if days else "多云"
+        rinfo = base["text"] if base else "多云"
 
     warn = real.get("warn") or {}
     warn_text = ""
@@ -369,7 +370,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
         "publish_time": pub_local,
         "ref_time": pub_local,
         "current": {
-            "temp_c": rt if rt is not None else (days[0]["tmax_c"] if days else 0.0),
+            "temp_c": rt if rt is not None else (base["tmax_c"] if base else 0.0),
             "feels_c": _num(rw.get("feelst")),
             "wind_direct": (rwind.get("direct") or "").strip(),
             "wind_power": (rwind.get("power") or "").strip(),
@@ -379,13 +380,13 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
             "kind": kind_from_info(rinfo),
         },
         "today": {
-            "tmax_c": days[0]["tmax_c"] if days else (rt if rt is not None else 0.0),
-            "tmin_c": days[0]["tmin_c"] if days else 0.0,
-            "precip_mm": days[0]["precip_mm"] if days else 0.0,
-            "text": days[0]["text"] if days else rinfo,
-            "kind": days[0]["kind"] if days else kind_from_info(rinfo),
+            "tmax_c": base["tmax_c"] if base else (rt if rt is not None else 0.0),
+            "tmin_c": base["tmin_c"] if base else 0.0,
+            "precip_mm": base["precip_mm"] if base else 0.0,
+            "text": base["text"] if base else rinfo,
+            "kind": base["kind"] if base else kind_from_info(rinfo),
         },
-        "precip_today_mm": round((days[0]["precip_mm"] if days else 0.0), 1),
+        "precip_today_mm": round((base["precip_mm"] if base else 0.0), 1),
         "humidity": humidity,
         "sunrise": sunrise,
         "sunset": sunset,

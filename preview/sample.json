@@ -32,18 +32,6 @@
   "warn_text": "寒潮蓝色预警",
   "days": [
     {
-      "date": "2026-12-25",
-      "month": 12,
-      "day": 25,
-      "weekday": "周五",
-      "label": "今天",
-      "text": "晴",
-      "kind": "clear",
-      "tmax_c": -4,
-      "tmin_c": -10,
-      "precip_mm": 0.0
-    },
-    {
       "date": "2026-12-26",
       "month": 12,
       "day": 26,
@@ -65,6 +53,18 @@
       "kind": "partly",
       "tmax_c": 3,
       "tmin_c": -7,
+      "precip_mm": 0.0
+    },
+    {
+      "date": "2026-12-28",
+      "month": 12,
+      "day": 28,
+      "weekday": "周一",
+      "label": "大后天",
+      "text": "晴",
+      "kind": "clear",
+      "tmax_c": 3,
+      "tmin_c": -8,
       "precip_mm": 0.0
     }
   ],

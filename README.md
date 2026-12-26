@@ -9,7 +9,7 @@
 
 ## 特性
 
-- **官方本地站数据**：NMC 实况（气温、体感、风向风力、降水、预警）+ 未来 3 天高低温/状况。
+- **官方本地站数据**：NMC 实况（气温、体感、湿度、风向风力、日出日落、降水、预警）+ **未来 3 天（明天/后天/大后天）** 高低温/状况。
 - **低耗电**：WiFi 仅在刷新窗口打开约 3 分钟；其余时间设备 suspend，每分钟由 `rtc1` 唤醒只重绘本地时钟块。
 - **离线分钟时钟**：84 个预渲染 1-bit 时钟块（`h_00..23` / `m_00..59`），FBInk 局部 `DU` 刷新；每 30 分钟随整图 GC16 清残影。
 - **完整容错**：NMC `9999` 占位值过滤（无预警/无现象）、`微风` 风力换算、缺数据字段跳过、失败保留 stale 缓存图并提示。
@@ -82,7 +82,7 @@ cd server && ../venv/bin/python weather.py serve
 | `location_label` | 画面顶部位置文字 |
 | `nmc_station` | NMC 站号（如 `WgwUa`=丰台；可在 `https://www.nmc.cn/rest/province/ABJ` 等接口查得） |
 | `nmc_base` | NMC 实况/预报接口地址，默认 `https://www.nmc.cn/rest/weather` |
-| `days` | 底部预报条数（2–3） |
+| `days` | 底部未来预报天数（默认 3，不含今天；显示为明天/后天/大后天） |
 | `refresh_minute` / `refresh_every_minutes` | 刷新分钟与间隔（默认 5 / 30 → 每时 `:05`、`:35`） |
 | `port` | HTTP 监听端口（默认 8085，`0.0.0.0`，仅用于 LAN） |
 | `kindle_rotation` | 旋转方向（`cw90` 适配 PW4 竖屏 framebuffer 横屏显示） |
@@ -122,7 +122,7 @@ launchctl bootout gui/$(id -u)/com.kindle-weather.dashboard
 - 实况 `data.real`：`publish_time`、`weather.{temperature, feelst, humidity, info, img}`、`wind.{direct, degree, power, speed}`、`warn.{signaltype, signallevel, alert}`。
 - 湿度取 `weather.humidity`（四舍五入为整数百分比）；日出/日落取 `sunriseSunset.sunrise` / `.sunset`（`YYYY-MM-DD HH:MM` → `HH:MM`）。字段缺失或为 `9999` 时对应项不显示。
 - 当前节气由服务端内置的 24 节气日期表（2020–2040，北京时间日期）确定，在交节当天切换；超出表范围或数据缺失时不显示。表由寿星天文历（sxtwl）生成并与 lunar_python 交叉校验（0 差异），例如 2026 年冬至为 12-22、2027 年小寒为 01-05。
-- 预报 `data.predict.detail[]`（7 天）：`date`、`day/night.weather.{info, temperature}`、`day/night.wind`、`precipitation`；画面取前 3 天（高=白天温度、低=夜间温度）。
+- 预报 `data.predict.detail[]`（7 天）：`date`、`day/night.weather.{info, temperature}`、`day/night.wind`、`precipitation`；底部三框取**今天之后**的 3 天（明天/后天/大后天，高=白天温度、低=夜间温度）；今日最高/最低与降水仍取当天条目。若`detail`缺当天条目，今日行回退到首条可用预报。
 - **更新频率**：实测单站实况约每 5 分钟滚动一档（`publish_time` 以 5 分钟推进），但比当前时间滞后约 30–35 分钟；本服务每 30 分钟取一次，所以画面上的“观测”时间通常比当前时间晚约 35–65 分钟。画面右下“观测”取 `real.publish_time`。
 - `info`/`img` 为 `-`/`9999`（无天气现象）时回退到今日白天预报状况。
 - `warn` 在无预警时会把 `alert`、`signaltype`、`signallevel` 全部填成 `9999`；必须将 `9999` 视为空，否则会拼出 `99999999预警`。真实预警由 `signaltype + signallevel + 预警` 组成（无字段时显示“气象预警”）。
