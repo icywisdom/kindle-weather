@@ -1,7 +1,7 @@
 # Kindle 天气信息屏（中央气象台 NMC）
 
 把 Kindle Paperwhite 4（2018，8GB，固件 5.18.1.1.1）改造成家中常驻的横屏天气看板：
-数据来自**中央气象台**（`www.nmc.cn`）实况与 7 天预报；服务端每 30 分钟（`:05`/`:35`）联网取数并生成 1-bit 全屏图，Kindle 拉取显示；分钟时钟由 Kindle **本地预渲染时钟块**绘制（不联网）；其余时间 WiFi 关闭、设备 `rtc1` 定时唤醒 + `mem` 休眠省电。画面按远距离常驻可读性设计：纯黑白、大字号、高对比、元素精简。
+数据来自**中央气象台**（`www.nmc.cn`）实况与 7 天预报；服务端每 30 分钟（`:05`/`:35`）联网取数并生成 1-bit 全屏图，Kindle 拉取显示。当前默认是**最大省电模式**：画面不显示时钟、背光全程关闭，Kindle 只在每轮刷新前 30 秒开 WiFi、更新完成后 10 秒关 WiFi，其余时间整段 `mem` 休眠（无每分钟唤醒）。画面按远距离常驻可读性设计：纯黑白、大字号、高对比、元素精简。
 
 ![sample](preview/sample.png)
 
@@ -10,8 +10,7 @@
 ## 特性
 
 - **官方本地站数据**：NMC 实况（气温、体感、湿度、风向风力、日出日落、降水、预警）+ **未来 3 天（明天/后天/大后天）** 高低温/状况。
-- **低耗电**：WiFi 仅在刷新窗口打开约 3 分钟；其余时间设备 suspend，每分钟由 `rtc1` 唤醒只重绘本地时钟块。
-- **离线分钟时钟**：84 个预渲染 1-bit 时钟块（`h_00..23` / `m_00..59`），FBInk 局部 `DU` 刷新；每 30 分钟随整图 GC16 清残影。
+- **最大省电**：无每分钟唤醒；每轮仅 `:04:30`–约 `:05:11` / `:34:30`–约 `:35:11` 清醒（开 WiFi 30 秒 → 更新 → 10 秒后关 WiFi），其余时间 `rtc1` + `mem` 休眠；背光全程 0；默认不显示时钟。
 - **完整容错**：NMC `9999` 占位值过滤（无预警/无现象）、`微风` 风力换算、缺数据字段跳过、失败保留 stale 缓存图并提示。
 - **低电量提示**：电量 <20% 且未充电时底栏变黑底白字警示；状态栏同步显示电量/充电。
 - **1 位小数显示**：温度（当前/体感/今日及 3 天高低温）统一 `x.x°C`，风速 `x.xm/s`。
@@ -26,11 +25,11 @@
 1448×1072 横屏 1-bit PNG ──旋转 cw90 → 1072×1448──► HTTP :8085
         │                                          /kindle/latest.png, clock.pos, version.txt, ...
         ▼
-Kindle daemon（省电模式 A）
-  ├─ 每分钟（rtc1 唤醒，WiFi 关）：本地时钟块 h_HH.png + m_MM.png → FBInk 局部 DU 刷新 → suspend
-  ├─ :04/:34 唤醒：开 WiFi 并保持清醒（窗口）
-  ├─ :05/:35：上报电量 → 等服务端 version 变化 → 拉全图 → FBInk GC16 → 背光亮 15s → 关
-  ├─ 更新完成 +60s：关 WiFi → 回到每分钟休眠
+Kindle daemon（最大省电：无时钟、无背光）
+  ├─ rtc1 休眠至 :04:30 / :34:30（提前 30 秒）
+  ├─ 开 WiFi → 等待 :05/:35：上报电量 → 等服务端 version 变化 → 拉全图 → FBInk GC16（背光保持 0）
+  ├─ 更新完成 +10s：关 WiFi → 立即 rtc1 休眠至下一轮 :04:30 / :34:30
+  ├─ 若在非窗口时间被唤醒（电源键等）：短暂检查 USB，不匹配则继续休眠
   └─ 检测 USB 数据主机 / SIGTERM：恢复原 Kindle UI 后退出
 ```
 
@@ -40,17 +39,17 @@ Kindle daemon（省电模式 A）
 |---|---|
 | `server/weather.py` | NMC 取数 + 渲染 + HTTP 服务 + 定时器（依赖 Pillow） |
 | `server/config.example.json` | 配置模板：站点、刷新频率、旋转方向、字体等 |
-| `server/gen_clock_tiles.py` | 生成 `h_00..23.png`、`m_00..59.png`、`tiles.pos` 并自检 |
+| `server/gen_clock_tiles.py` | 旧版分钟时钟块生成脚本（当前默认模式不使用，保留兼容） |
 | `server/fonts/NotoSansCJK-Bold.ttc` | Noto Sans CJK SC Bold（OFL 1.1，见 `server/fonts/OFL.txt`） |
-| `clocks/` | 已生成的 84 个时钟块 + `tiles.pos` |
-| `kindle/weather-daemon.sh` | Kindle 端省电模式 A 主循环 |
-| `kindle/config.sh` | Kindle 端配置（服务端地址、背光、刷新分钟等） |
+| `clocks/` | 旧版生成的 84 个时钟块 + `tiles.pos`（当前默认模式不使用） |
+| `kindle/weather-daemon.sh` | Kindle 端最大省电主循环（按秒调度 WiFi 窗口） |
+| `kindle/config.sh` | Kindle 端配置（服务端地址、刷新分钟、提前 30s / 延后 10s） |
 | `kindle/start.sh`, `stop.sh` | 幂等启动 / 停止并恢复原 UI |
 | `kindle/weatherviewer.conf` | upstart 开机自启动配置 |
 | `kindle/WeatherViewer.sh` | 书库脚本入口（`# Name: Weather Viewer`） |
 | `launchd/com.kindle-weather.dashboard.plist` | macOS LaunchAgent 模板 |
 | `sample_data/nmc_raw.json` | 一份 NMC 原始返回，用于脱机渲染样张 |
-| `preview/` | 渲染样张（正常 / 低电量）与时钟块示例 |
+| `preview/` | 渲染样张（正常 / 低电量，无时钟） |
 | `docs/verification.md` | 实测记录与已知限制 |
 
 ## 服务端（Linux / macOS）
@@ -86,7 +85,7 @@ cd server && ../venv/bin/python weather.py serve
 | `refresh_minute` / `refresh_every_minutes` | 刷新分钟与间隔（默认 5 / 30 → 每时 `:05`、`:35`） |
 | `port` | HTTP 监听端口（默认 8085，`0.0.0.0`，仅用于 LAN） |
 | `kindle_rotation` | 旋转方向（`cw90` 适配 PW4 竖屏 framebuffer 横屏显示） |
-| `clock_updates` | 是否启用本地时钟块 |
+| `clock_updates` | 是否在整图绘制时钟；默认 `false`（最大省电，不显示时钟） |
 | `timezone` | 时区（默认 `Asia/Shanghai`） |
 | `state_dir` / `www_dir` | 运行状态 / 发布文件目录（相对 `server/`，已在 `.gitignore`） |
 
@@ -109,9 +108,9 @@ launchctl bootout gui/$(id -u)/com.kindle-weather.dashboard
 |---|---|
 | `/` | 预览页（显示 `latest.png` 与 `/health`） |
 | `/health` | 状态 JSON（`status`、`last_attempt`、`last_success`、`version`、配置摘要等） |
-| `/latest.png`、`/clock.png`、`/latest.json` | 1448×1072 横屏 1-bit 图 / 时钟裁切 / 归一化 model |
-| `/kindle/latest.png`、`/kindle/clock.png` | 旋转 1072×1448 的 framebuffer 版与时钟裁切 |
-| `/kindle/clock.pos` | 时钟区域 `x y w h`（`906 1000 148 392`） |
+| `/latest.png`、`/clock.png`、`/latest.json` | 1448×1072 横屏 1-bit 图 / 时钟裁切（`clock_updates=false` 时为空白）/ 归一化 model |
+| `/kindle/latest.png`、`/kindle/clock.png` | 旋转 1072×1448 的 framebuffer 版与时钟裁切（旧版兼容） |
+| `/kindle/clock.pos` | 时钟区域 `x y w h`（`906 1000 148 392`，旧版兼容） |
 | `/kindle/info.json` | rotation / size / clock_box / version / battery / refresh_label |
 | `/kindle/version.txt` | 天气版本（epoch 秒） |
 | `/kindle/battery?level=NN&charging=0\|1` | Kindle 上报电量并触发重渲染（不改变天气版本） |
@@ -144,13 +143,13 @@ launchctl bootout gui/$(id -u)/com.kindle-weather.dashboard
 2. 在 Kindle 上创建目录并复制文件（可在 SSH 或挂载 USB 盘后复制）：
 
 ```sh
-mkdir -p /mnt/us/weather/clocks
+mkdir -p /mnt/us/weather
 # kindle/* -> /mnt/us/weather/
-# clocks/*.png -> /mnt/us/weather/clocks/
-# clocks/tiles.pos -> /mnt/us/weather/tiles.pos
-# clock.pos / version.txt 会在首次更新时由服务端自动拉取
+# version.txt 会在首次更新时由服务端自动拉取
 touch /mnt/us/weather/enabled
 ```
+
+> 当前默认模式不需要 `clocks/` 与 `tiles.pos`；`clocks/` 仅保留给旧版分钟时钟方案参考。
 
 3. 安装书库脚本入口与开机自启：
 
@@ -164,13 +163,15 @@ mntroot ro
 
 4. 重启 Kindle（或点书库里的 **Weather Viewer** 脚本）即可进入看板；`enabled` 存在时开机自动启动。
 
-### 省电模式 A 行为
+### 最大省电模式行为
 
-- **启动**：`start.sh` → `setsid` 启动 daemon；停 `lab126_gui otaupd phd tmd x todo mcsd`、`preventScreenSaver 1`、`disableScreenOff 1`；立即强制更新一次（拉图 + 上报电量 + 背光 15s），然后关 WiFi 进入循环。
-- **每分钟**：`sleep_to_next_minute` 用 `rtcwake -d /dev/rtc1 -m no -s <秒>` + `echo mem > /sys/power/state` 休眠；醒来后 `apply_local_clock` 用 FBInk 贴 `h_HH.png`/`m_MM.png` 并 `DU` 局部刷新。每分钟写一行 `/tmp/weather-ticks.log`（tmpfs）。
-- **WiFi 窗口**：`:04/:34`（刷新前 1 分钟）开 WiFi 并保持清醒；`:05/:35` 上报电量 → 等 `version.txt` 变化（最多 6 次×4s）→ 拉 `latest.png` → FBInk GC16 全屏 → 背光 11 级 15s → 关；完成后 +60s 关 WiFi，回到每分钟休眠。连接/更新失败每 8s 重试，窗口最长 240s。
-- **调试**：Kindle 上 `touch /mnt/us/weather/debug_awake` 后保持清醒且 WiFi 常开（本地时钟与更新照常），便于 SSH 调试。删除该文件恢复省电。
-- **退出**：SSH `sh /mnt/us/weather/stop.sh`（恢复 GUI/背光并退出）；或删除 `/mnt/us/weather/enabled` 后重启不再自启。检测到 USB 数据主机时 daemon 会自动恢复原 UI 并退出（该路径只写 `/tmp`，不写 vfat；**尚未完成实机复测**）。
+- **启动**：`start.sh` → `setsid` 启动 daemon；停 `lab126_gui otaupd phd tmd x todo mcsd`、`preventScreenSaver 1`、`disableScreenOff 1`、`flIntensity=0`；立即强制更新一次（拉图 + 上报电量，完成后 10s 关 WiFi），然后进入长休眠循环。
+- **长休眠**：`seconds_to_next_window` 计算到下一轮 `:04:30`/`:34:30` 的秒数，`rtcwake -d /dev/rtc1 -m no -s <秒>` + `echo mem > /sys/power/state`；**没有分钟级唤醒，也没有本地时钟刷新**。
+- **WiFi 窗口**：`WIFI_PRE_SECONDS=30`（`:04:30`/`:34:30` 开 WiFi）→ `:05:00`/`:35:00` 上报电量 → 等 `version.txt` 变化（最多 6 次×4s）→ 拉 `latest.png` → FBInk GC16 全屏 → 完成后 `POST_WIFI_SECONDS=10` 关 WiFi → 立即休眠到下一轮。连接/更新失败每 8s 重试，首次尝试后最多 240s。
+- **提前唤醒保护**：`window_due()` 只接受 `[-5s, +30s]` 的窗口；在非窗口时间被电源键/USB 唤醒时，短暂等待 USB 枚举，若不匹配则继续休眠，不会误开 WiFi。
+- **背光**：全程 `flIntensity=0`（无背光脉冲）；退出看板/`stop.sh`/USB 退出时恢复原亮度。
+- **调试**：Kindle 上 `touch /mnt/us/weather/debug_awake` 后保持清醒且 WiFi 常开，并在刷新分钟执行更新，便于 SSH 调试。删除该文件恢复省电。
+- **退出**：SSH `sh /mnt/us/weather/stop.sh`（恢复 GUI/背光并退出）；或删除 `/mnt/us/weather/enabled` 后重启不再自启。检测到 USB 数据主机时 daemon 会自动恢复原 UI 并退出（该路径只写 `/tmp`，不写 vfat）。
 
 ### 卸载
 
@@ -189,12 +190,12 @@ rm -f ~/Library/LaunchAgents/com.kindle-weather.dashboard.plist
 - NMC 接口为网站内部 JSON，可能变更字段或增加校验；失败时显示 stale 告警图并自动重试。
 - 服务端需常开且在 LAN 内可达；Kindle 仅 2.4GHz WiFi。
 - Kindle suspend 时 WiFi/网络断开，SSH 只能在窗口期或 `debug_awake` 模式连接；Jobman SSH 重启后需手动开启。
-- 省电模式的跨夜续航未长期测量；每分钟一次唤醒/局部刷新仍有少量耗电，长期使用可接 USB 供电。
-- 分钟时钟 1-bit 局部 `DU` 长期可能残留淡影，30 分钟一次整屏 `GC16` 刷新可清除。
+- 最大省电模式下画面**没有当前时间**、**没有背光**（夜间需外部照明）；`clocks/` 分钟时钟方案已不在默认 daemon 中。
+- 续航：前一代分钟时钟模式实测约 **0.76%/h**（约 5.3–5.5 天）；本次最大省电模式仍需 24h 实测，详见 `docs/verification.md`。
 - 午夜 00:00–00:04 日期行仍显示前一天，下一次 `:05` 更新后恢复。
 - 低电量警示按每次整图更新时的电量判断，最多延迟一个刷新周期。
 - 节气表覆盖 2020–2040 年；超出范围的年份顶部不显示节气（可按同样格式扩展 `SOLAR_TERM_DATES`）。
-- 自动退出（USB 数据主机）路径未实机复测；如遇异常，用 `stop.sh` 手动恢复。
+- USB 数据主机接入会自动退出到书库界面（实测可用）；如遇异常，可用 `stop.sh` 或拔线重启恢复。
 
 ## 许可与致谢
 

@@ -2,7 +2,7 @@
 """Kindle weather dashboard: NMC observation/forecast -> 1-bit landscape PNG + HTTP service.
 
 Run on the LAN host:
-    python3 weather.py serve            # HTTP server + scheduled refresh + clock
+    python3 weather.py serve            # HTTP server + scheduled refresh
     python3 weather.py once             # fetch + render once, exit
     python3 weather.py preview --from-json FILE --now ISO   # render from saved NMC JSON
 """
@@ -560,7 +560,8 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
 
     # clock (kept inside CLOCK_BOX for partial updates)
     clock_txt = f"{now.hour:02d}:{now.minute:02d}"
-    d.text((R, 34), clock_txt, font=font(cfg, 140), fill=0, anchor="rt")
+    if cfg.get("clock_updates", True):
+        d.text((R, 34), clock_txt, font=font(cfg, 140), fill=0, anchor="rt")
 
     d.rectangle((L, 174, R, 180), fill=0)
 
