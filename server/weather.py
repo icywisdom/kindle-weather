@@ -214,6 +214,80 @@ def solar_term_for(d) -> str:
     return cur
 
 
+LUNAR_MONTH_NAMES = [
+    "正月", "二月", "三月", "四月", "五月", "六月",
+    "七月", "八月", "九月", "十月", "十一月", "十二月",
+]
+LUNAR_DAY_NAMES = [
+    "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+    "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+    "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
+]
+
+# Lunar year -> (Chinese New Year MMDD, leap month (0 = none), month lengths
+# in order starting with 正月; leap month follows its base month; '1' = 30 days,
+# '0' = 29 days).  Covers Gregorian dates 2020-01-01 .. 2040-12-31.
+# Generated from lunar_python and verified day-by-day against sxtwl
+# (7671 days, 0 mismatches).
+LUNAR_YEAR_DATA = {
+    "2019": ("0205", 0, "101010010011"),
+    "2020": ("0125", 4, "0111010010101"),
+    "2021": ("0212", 0, "011010101010"),
+    "2022": ("0201", 0, "101011010101"),
+    "2023": ("0122", 2, "0100110110101"),
+    "2024": ("0210", 0, "010010110110"),
+    "2025": ("0129", 6, "1010010101110"),
+    "2026": ("0217", 0, "101001001110"),
+    "2027": ("0206", 0, "110100100110"),
+    "2028": ("0126", 5, "1110100100110"),
+    "2029": ("0213", 0, "110101010011"),
+    "2030": ("0203", 0, "010110101010"),
+    "2031": ("0123", 3, "0110101101010"),
+    "2032": ("0211", 0, "100101101101"),
+    "2033": ("0131", 11, "0100101011101"),
+    "2034": ("0219", 0, "010010101101"),
+    "2035": ("0208", 0, "101001001101"),
+    "2036": ("0128", 6, "1101001001011"),
+    "2037": ("0215", 0, "110100100101"),
+    "2038": ("0204", 0, "110101010010"),
+    "2039": ("0124", 5, "1101101010100"),
+    "2040": ("0212", 0, "101101011010"),
+}
+
+
+def lunar_date_for(d) -> str:
+    """Chinese lunar month/day label for Gregorian date *d* (empty if unknown)."""
+    if d.year < 2020 or d.year > 2040:
+        return ""
+    md = d.month * 100 + d.day
+    info = LUNAR_YEAR_DATA.get(str(d.year))
+    if info and md >= int(info[0][:2]) * 100 + int(info[0][2:]):
+        ly = d.year
+    else:
+        ly = d.year - 1
+        if str(ly) not in LUNAR_YEAR_DATA:
+            return ""
+    cny, leap, bits = LUNAR_YEAR_DATA[str(ly)]
+    start = datetime(ly, int(cny[:2]), int(cny[2:])).date()
+    off = (d - start).days
+    if off < 0:
+        return ""
+    seq = []
+    i = 0
+    for m in range(1, 13):
+        seq.append((m, False, 29 + int(bits[i])))
+        i += 1
+        if leap == m:
+            seq.append((m, True, 29 + int(bits[i])))
+            i += 1
+    for m, is_leap, length in seq:
+        if off < length:
+            mon = ("闰" if is_leap else "") + LUNAR_MONTH_NAMES[m - 1]
+            return f"{mon}{LUNAR_DAY_NAMES[off]}"
+        off -= length
+    return ""
+
+
 def _hm(v) -> str:
     """Extract HH:MM from an NMC time string, ignoring missing/sentinel values."""
     s = str(v or "").strip()
@@ -359,6 +433,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
     sunrise = _hm(ss.get("sunrise"))
     sunset = _hm(ss.get("sunset"))
     solar_term = solar_term_for(today_date)
+    lunar_date = lunar_date_for(today_date)
 
     return {
         "generated_at": now.isoformat(),
@@ -391,6 +466,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
         "sunrise": sunrise,
         "sunset": sunset,
         "solar_term": solar_term,
+        "lunar_date": lunar_date,
         "warn_text": warn_text,
         "days": days,
         "stale": False,
@@ -552,16 +628,30 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
         btxt = f"电量 {level}% 请充电！"
     else:
         btxt = f"电量 {level}%"
-    head2 = f"{now.month}月{now.day}日 {weekday}   {btxt}"
-    term = model.get("solar_term") or ""
-    if term:
-        head2 = f"{now.month}月{now.day}日 {weekday} · {term}   {btxt}"
-    d.text((L, 104), head2, font=_fit_font(cfg, head2, 46, 900), fill=0, anchor="lt")
-
-    # clock (kept inside CLOCK_BOX for partial updates)
+    date_txt = f"{now.month}月{now.day}日 {weekday}"
+    # clock (kept inside CLOCK_BOX for legacy partial-update mode)
     clock_txt = f"{now.hour:02d}:{now.minute:02d}"
     if cfg.get("clock_updates", True):
         d.text((R, 34), clock_txt, font=font(cfg, 140), fill=0, anchor="rt")
+    else:
+        d.text((R, 34), date_txt, font=_fit_font(cfg, date_txt, 58, 420), fill=0, anchor="rt")
+
+    # battery on the left, second line
+    d.text((L, 104), btxt, font=_fit_font(cfg, btxt, 46, 420), fill=0, anchor="lt")
+
+    # lunar + solar term on the right, second line
+    lunar = model.get("lunar_date") or ""
+    term = model.get("solar_term") or ""
+    if lunar and term:
+        right2 = f"农历{lunar} · {term}"
+    elif lunar:
+        right2 = f"农历{lunar}"
+    elif term:
+        right2 = term
+    else:
+        right2 = ""
+    if right2:
+        d.text((R, 104), right2, font=_fit_font(cfg, right2, 46, 560), fill=0, anchor="rt")
 
     d.rectangle((L, 174, R, 180), fill=0)
 
@@ -1044,6 +1134,7 @@ def cmd_preview(args, cfg: dict):
             "sunrise": model.get("sunrise"),
             "sunset": model.get("sunset"),
             "solar_term": model.get("solar_term"),
+            "lunar_date": model.get("lunar_date"),
             "publish": model.get("publish_time"),
             "days": [(x["label"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"])) for x in model["days"]],
         },
