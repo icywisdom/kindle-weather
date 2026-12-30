@@ -374,19 +374,29 @@ def _wind_level(power: str, speed_ms):
     return "-"
 
 
+def _wind_part_text(w: dict) -> str:
+    w = w or {}
+    direct = _clean_wind_direct(w.get("direct"))
+    power = _clean_wind_power(w.get("power"))
+    if direct and power:
+        return f"{direct} {power}"
+    if power:
+        return power
+    if direct:
+        return direct
+    return ""
+
+
+def daily_wind_parts(item: dict) -> tuple[str, str]:
+    day = (item.get("day") or {}).get("wind") or {}
+    night = (item.get("night") or {}).get("wind") or {}
+    return _wind_part_text(day), _wind_part_text(night)
+
+
 def daily_wind_text(item: dict) -> str:
     """Daytime wind label for a forecast entry; fall back to night wind."""
-    for part in ("day", "night"):
-        w = (item.get(part) or {}).get("wind") or {}
-        direct = _clean_wind_direct(w.get("direct"))
-        power = _clean_wind_power(w.get("power"))
-        if direct and power:
-            return f"{direct} {power}"
-        if power:
-            return power
-        if direct:
-            return direct
-    return ""
+    day, night = daily_wind_parts(item)
+    return day or night
 
 
 def wind_text(cur: dict) -> str:
@@ -437,7 +447,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
             continue
         delta = (dt.date() - today_date).days
         label = {0: "今天", 1: "明天", 2: "后天", 3: "大后天"}.get(delta, ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][dt.weekday()])
-        dwind = daily_wind_text(item)
+        dwind, nwind = daily_wind_parts(item)
         days.append(
             {
                 "date": date_s,
@@ -450,7 +460,9 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
                 "tmax_c": tmax,
                 "tmin_c": tmin,
                 "precip_mm": _num(item.get("precipitation"), 0.0) or 0.0,
-                "wind": dwind,
+                "wind": dwind or nwind,
+                "wind_day": dwind,
+                "wind_night": nwind,
             }
         )
     # Bottom strip: the next N days strictly after today (明天/后天/大后天).
@@ -743,7 +755,7 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
     # ---- info rows
     today = model["today"]
     hi_lo = f"今日 最高 {fmt_temp(today['tmax_c'])}   最低 {fmt_temp(today['tmin_c'])}"
-    d.text((L, 540), hi_lo, font=_fit_font(cfg, hi_lo, 78, 1100), fill=0, anchor="lt")
+    d.text((L, 524), hi_lo, font=_fit_font(cfg, hi_lo, 78, 1100), fill=0, anchor="lt")
 
     wind_txt = wind_text(cur)
     sun_parts = []
@@ -753,14 +765,14 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
         sun_parts.append(f"日落 {model['sunset']}")
     if sun_parts:
         wind_txt += "    " + "  ".join(sun_parts)
-    d.text((L, 650), wind_txt, font=_fit_font(cfg, wind_txt, 58, 1280), fill=0, anchor="lt")
+    d.text((L, 624), wind_txt, font=_fit_font(cfg, wind_txt, 58, 1280), fill=0, anchor="lt")
 
     rain_txt = f"今日降水 {float(model.get('precip_today_mm', 0.0)):.1f} mm"
     if model.get("warn_text"):
         rain_txt += f"    {model['warn_text']}"
-    d.text((L, 722), rain_txt, font=_fit_font(cfg, rain_txt, 58, 1280), fill=0, anchor="lt")
+    d.text((L, 696), rain_txt, font=_fit_font(cfg, rain_txt, 58, 1280), fill=0, anchor="lt")
 
-    d.rectangle((L, 796, R, 802), fill=0)
+    d.rectangle((L, 768, R, 774), fill=0)
 
     # ---- 3-day strip
     days = model.get("days", [])[:3]
@@ -769,20 +781,30 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
     for i, day in enumerate(days):
         x0 = L + i * col_w
         if i:
-            d.rectangle((x0 - 14, 812, x0 - 8, 1028), fill=0)
+            d.rectangle((x0 - 14, 780, x0 - 8, 1026), fill=0)
         dkind = day.get("kind") or "partly"
         dtxt = day.get("text") or "多云"
         head = f"{day.get('label', '')} {day.get('month', 0)}/{day.get('day', 0)}"
-        d.text((x0, 808), head, font=_fit_font(cfg, head, 44, max_day_w), fill=0, anchor="lt")
-        dtile = icon_image(dkind, 84, True)
-        img.paste(dtile, (x0, 852))
+        d.text((x0, 780), head, font=_fit_font(cfg, head, 44, max_day_w), fill=0, anchor="lt")
+        dtile = icon_image(dkind, 76, True)
+        img.paste(dtile, (x0, 826))
         d = ImageDraw.Draw(img)
-        d.text((x0 + 98, 862), dtxt, font=_fit_font(cfg, dtxt, 50, col_w - 114), fill=0, anchor="lt")
+        d.text((x0 + 90, 836), dtxt, font=_fit_font(cfg, dtxt, 50, col_w - 106), fill=0, anchor="lt")
         hl = f"高 {fmt_temp(day['tmax_c'])}  低 {fmt_temp(day['tmin_c'])}"
-        d.text((x0, 936), hl, font=_fit_font(cfg, hl, 42, max_day_w), fill=0, anchor="lt")
-        dwind = day.get("wind") or ""
-        if dwind:
-            d.text((x0, 982), dwind, font=_fit_font(cfg, dwind, 40, max_day_w), fill=0, anchor="lt")
+        d.text((x0, 904), hl, font=_fit_font(cfg, hl, 40, max_day_w), fill=0, anchor="lt")
+        wd = day.get("wind_day")
+        wn = day.get("wind_night")
+        if wd is not None or wn is not None:
+            if wd:
+                line = f"白天 {wd}"
+                d.text((x0, 948), line, font=_fit_font(cfg, line, 38, max_day_w), fill=0, anchor="lt")
+            if wn:
+                line = f"夜间 {wn}"
+                d.text((x0, 988), line, font=_fit_font(cfg, line, 38, max_day_w), fill=0, anchor="lt")
+        else:
+            legacy = day.get("wind") or ""
+            if legacy:
+                d.text((x0, 948), legacy, font=_fit_font(cfg, legacy, 38, max_day_w), fill=0, anchor="lt")
 
     # ---- footer
     if low_warning:
@@ -1202,7 +1224,10 @@ def cmd_preview(args, cfg: dict):
             "lunar_date": model.get("lunar_date"),
             "lunar_year": model.get("lunar_year"),
             "publish": model.get("publish_time"),
-            "days": [(x["label"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"]), x.get("wind", "")) for x in model["days"]],
+            "days": [
+                (x["label"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"]), x.get("wind_day", ""), x.get("wind_night", ""))
+                for x in model["days"]
+            ],
         },
         ensure_ascii=False,
         indent=2,
