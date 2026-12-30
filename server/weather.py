@@ -344,8 +344,29 @@ def kind_from_info(info: str) -> str:
     return "partly"
 
 
+def _clean_wind_direct(value) -> str:
+    s = str(value or "").strip()
+    if not s or s in ("-", "--") or re.search(r"9{4,}", s):
+        return ""
+    return s
+
+
+def _clean_wind_power(value) -> str:
+    s = str(value or "").strip()
+    if not s or s in ("-", "--"):
+        return ""
+    nums = [int(x) for x in re.findall(r"\d+", s)]
+    if any(n >= 900 for n in nums):  # NMC sentinels: 9999, 99990, ...
+        return ""
+    s = s.replace("～", "-").replace("~", "-")
+    if re.fullmatch(r"\d+(?:-\d+)?", s):
+        s += "级"
+    return s
+
+
 def _wind_level(power: str, speed_ms):
-    m = re.search(r"(\d+)", power or "")
+    p = _clean_wind_power(power)
+    m = re.search(r"(\d+(?:-\d+)?)", p)
     if m:
         return m.group(1)
     if speed_ms is not None:
@@ -353,8 +374,23 @@ def _wind_level(power: str, speed_ms):
     return "-"
 
 
+def daily_wind_text(item: dict) -> str:
+    """Daytime wind label for a forecast entry; fall back to night wind."""
+    for part in ("day", "night"):
+        w = (item.get(part) or {}).get("wind") or {}
+        direct = _clean_wind_direct(w.get("direct"))
+        power = _clean_wind_power(w.get("power"))
+        if direct and power:
+            return f"{direct} {power}"
+        if power:
+            return power
+        if direct:
+            return direct
+    return ""
+
+
 def wind_text(cur: dict) -> str:
-    direct = (cur.get("wind_direct") or "").strip()
+    direct = _clean_wind_direct(cur.get("wind_direct"))
     if not direct:
         direct = f"{dir_zh(cur.get('wind_dir_deg', 0))}风"
     speed = cur.get("wind_speed")
@@ -401,6 +437,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
             continue
         delta = (dt.date() - today_date).days
         label = {0: "今天", 1: "明天", 2: "后天", 3: "大后天"}.get(delta, ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][dt.weekday()])
+        dwind = daily_wind_text(item)
         days.append(
             {
                 "date": date_s,
@@ -413,6 +450,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
                 "tmax_c": tmax,
                 "tmin_c": tmin,
                 "precip_mm": _num(item.get("precipitation"), 0.0) or 0.0,
+                "wind": dwind,
             }
         )
     # Bottom strip: the next N days strictly after today (明天/后天/大后天).
@@ -465,8 +503,8 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
         "current": {
             "temp_c": rt if rt is not None else (base["tmax_c"] if base else 0.0),
             "feels_c": _num(rw.get("feelst")),
-            "wind_direct": (rwind.get("direct") or "").strip(),
-            "wind_power": (rwind.get("power") or "").strip(),
+            "wind_direct": _clean_wind_direct(rwind.get("direct")),
+            "wind_power": _clean_wind_power(rwind.get("power")),
             "wind_speed": _num(rwind.get("speed")),
             "wind_dir_deg": _num(rwind.get("degree"), 0.0) or 0.0,
             "text": rinfo,
@@ -727,6 +765,7 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
     # ---- 3-day strip
     days = model.get("days", [])[:3]
     col_w = (R - L) // 3
+    max_day_w = col_w - 28
     for i, day in enumerate(days):
         x0 = L + i * col_w
         if i:
@@ -734,13 +773,16 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
         dkind = day.get("kind") or "partly"
         dtxt = day.get("text") or "多云"
         head = f"{day.get('label', '')} {day.get('month', 0)}/{day.get('day', 0)}"
-        d.text((x0, 812), head, font=_fit_font(cfg, head, 48, col_w - 30), fill=0, anchor="lt")
-        dtile = icon_image(dkind, 100, True)
-        img.paste(dtile, (x0, 868))
+        d.text((x0, 808), head, font=_fit_font(cfg, head, 44, max_day_w), fill=0, anchor="lt")
+        dtile = icon_image(dkind, 84, True)
+        img.paste(dtile, (x0, 852))
         d = ImageDraw.Draw(img)
-        d.text((x0 + 114, 886), dtxt, font=_fit_font(cfg, dtxt, 58, col_w - 124), fill=0, anchor="lt")
+        d.text((x0 + 98, 862), dtxt, font=_fit_font(cfg, dtxt, 50, col_w - 114), fill=0, anchor="lt")
         hl = f"高 {fmt_temp(day['tmax_c'])}  低 {fmt_temp(day['tmin_c'])}"
-        d.text((x0, 976), hl, font=_fit_font(cfg, hl, 52, col_w - 10), fill=0, anchor="lt")
+        d.text((x0, 936), hl, font=_fit_font(cfg, hl, 42, max_day_w), fill=0, anchor="lt")
+        dwind = day.get("wind") or ""
+        if dwind:
+            d.text((x0, 982), dwind, font=_fit_font(cfg, dwind, 40, max_day_w), fill=0, anchor="lt")
 
     # ---- footer
     if low_warning:
@@ -1160,7 +1202,7 @@ def cmd_preview(args, cfg: dict):
             "lunar_date": model.get("lunar_date"),
             "lunar_year": model.get("lunar_year"),
             "publish": model.get("publish_time"),
-            "days": [(x["label"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"])) for x in model["days"]],
+            "days": [(x["label"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"]), x.get("wind", "")) for x in model["days"]],
         },
         ensure_ascii=False,
         indent=2,

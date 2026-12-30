@@ -43,7 +43,8 @@
       "kind": "clear",
       "tmax_c": -1,
       "tmin_c": -9,
-      "precip_mm": 0.0
+      "precip_mm": 0.0,
+      "wind": "南风 微风"
     },
     {
       "date": "2026-12-27",
@@ -55,7 +56,8 @@
       "kind": "partly",
       "tmax_c": 3,
       "tmin_c": -7,
-      "precip_mm": 0.0
+      "precip_mm": 0.0,
+      "wind": "西风 微风"
     },
     {
       "date": "2026-12-28",
@@ -67,7 +69,8 @@
       "kind": "clear",
       "tmax_c": 3,
       "tmin_c": -8,
-      "precip_mm": 0.0
+      "precip_mm": 0.0,
+      "wind": "西南风 微风"
     }
   ],
   "stale": false
