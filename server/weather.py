@@ -421,6 +421,28 @@ def refresh_label(cfg: dict) -> str:
     return f"每{every}分钟自动更新"
 
 
+def _info_text(v) -> str:
+    s = str(v or "").strip()
+    return "" if s in ("", "-", "9999") else s
+
+
+def _tempchart_map(d: dict) -> dict:
+    """Map ISO date -> (max_temp, min_temp) from NMC data.tempchart."""
+    out = {}
+    for row in d.get("tempchart") or []:
+        s = str(row.get("time") or "").strip()
+        try:
+            dt = datetime.strptime(s, "%Y/%m/%d").date()
+        except Exception:
+            continue
+        tmax = _num(row.get("max_temp"))
+        tmin = _num(row.get("min_temp"))
+        if tmax is None or tmin is None:
+            continue
+        out[dt.isoformat()] = (round(tmax, 1), round(tmin, 1))
+    return out
+
+
 def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
     """Normalize the NMC /rest/weather payload (real observation + 7-day predict)."""
     tz = ZoneInfo(cfg["timezone"])
@@ -431,7 +453,11 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
     rwind = real.get("wind") or {}
     detail = predict.get("detail") or []
     today_date = now.date()
-    days = []
+    today_s = today_date.isoformat()
+    tmap = _tempchart_map(d)
+    weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
+    detail_entries = {}
     for item in detail:
         date_s = item.get("date") or ""
         try:
@@ -440,41 +466,115 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
             continue
         dayw = ((item.get("day") or {}).get("weather") or {})
         nightw = ((item.get("night") or {}).get("weather") or {})
-        info = (dayw.get("info") or "").strip()
+        info = _info_text(dayw.get("info"))
         tmax = _int_temp(dayw.get("temperature"))
         tmin = _int_temp(nightw.get("temperature"))
-        if not info or tmax is None or tmin is None:
-            continue
-        delta = (dt.date() - today_date).days
-        label = {0: "今天", 1: "明天", 2: "后天", 3: "大后天"}.get(delta, ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][dt.weekday()])
+        if date_s in tmap:
+            tmax, tmin = tmap[date_s]
         dwind, nwind = daily_wind_parts(item)
-        days.append(
+        detail_entries[date_s] = {
+            "dt": dt,
+            "date": date_s,
+            "text": info,
+            "kind": kind_from_info(info) if info else "partly",
+            "tmax_c": tmax,
+            "tmin_c": tmin,
+            "precip_mm": _num(item.get("precipitation"), 0.0) or 0.0,
+            "wind": dwind or nwind,
+            "wind_day": dwind,
+            "wind_night": nwind,
+        }
+
+    # Future forecast rows (明天/后天/大后天) used by the compatibility "days" JSON.
+    future = []
+    for date_s in sorted(detail_entries):
+        if date_s <= today_s:
+            continue
+        e = detail_entries[date_s]
+        if not e["text"] or e["tmax_c"] is None or e["tmin_c"] is None:
+            continue
+        delta = (e["dt"].date() - today_date).days
+        label = {1: "明天", 2: "后天", 3: "大后天"}.get(delta, weekdays[e["dt"].weekday()])
+        future.append(
+            {
+                "date": date_s,
+                "month": e["dt"].month,
+                "day": e["dt"].day,
+                "weekday": weekdays[e["dt"].weekday()],
+                "label": label,
+                "text": e["text"],
+                "kind": e["kind"],
+                "tmax_c": e["tmax_c"],
+                "tmin_c": e["tmin_c"],
+                "precip_mm": e["precip_mm"],
+                "wind": e["wind"],
+                "wind_day": e["wind_day"],
+                "wind_night": e["wind_night"],
+            }
+        )
+    days = future[: int(cfg.get("days", 3))]
+    base = days[0] if days else None
+
+    rt = _num(rw.get("temperature"))
+    rinfo = _info_text(rw.get("info"))
+    if not rinfo:
+        rinfo = base["text"] if base else "多云"
+
+    today_detail = detail_entries.get(today_s)
+    if today_s in tmap:
+        today_max, today_min = tmap[today_s]
+    elif today_detail and today_detail["tmax_c"] is not None and today_detail["tmin_c"] is not None:
+        today_max, today_min = today_detail["tmax_c"], today_detail["tmin_c"]
+    elif base:
+        today_max, today_min = base["tmax_c"], base["tmin_c"]
+    else:
+        today_max = rt if rt is not None else 0.0
+        today_min = 0.0
+    precip_today = (
+        today_detail["precip_mm"]
+        if today_detail
+        else (base["precip_mm"] if base else 0.0)
+    )
+
+    trend_days = []
+    trend_labels = ["今天", "明天", "后天", "大后天"]
+    for i in range(4):
+        dt = today_date + timedelta(days=i)
+        date_s = dt.isoformat()
+        e = detail_entries.get(date_s)
+        if i == 0:
+            tmax, tmin = today_max, today_min
+            text = rinfo
+            kind = kind_from_info(rinfo)
+        else:
+            if date_s in tmap:
+                tmax, tmin = tmap[date_s]
+            elif e and e["tmax_c"] is not None and e["tmin_c"] is not None:
+                tmax, tmin = e["tmax_c"], e["tmin_c"]
+            else:
+                tmax = tmin = None
+            text = e["text"] if e and e["text"] else (base["text"] if base else rinfo)
+            kind = kind_from_info(text)
+        if tmax is None or tmin is None:
+            continue
+        wd = e["wind_day"] if e else ""
+        wn = e["wind_night"] if e else ""
+        trend_days.append(
             {
                 "date": date_s,
                 "month": dt.month,
                 "day": dt.day,
-                "weekday": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][dt.weekday()],
-                "label": label,
-                "text": info,
-                "kind": kind_from_info(info),
+                "weekday": weekdays[dt.weekday()],
+                "label": trend_labels[i],
+                "text": text,
+                "kind": kind,
                 "tmax_c": tmax,
                 "tmin_c": tmin,
-                "precip_mm": _num(item.get("precipitation"), 0.0) or 0.0,
-                "wind": dwind or nwind,
-                "wind_day": dwind,
-                "wind_night": nwind,
+                "wind": wd or wn,
+                "wind_day": wd,
+                "wind_night": wn,
             }
         )
-    # Bottom strip: the next N days strictly after today (明天/后天/大后天).
-    # Keep today's forecast separately for the 今日 最高/最低 row.
-    today_entry = next((x for x in days if x["date"] == today_date.isoformat()), None)
-    days = [x for x in days if x["date"] > today_date.isoformat()][: int(cfg.get("days", 3))]
-    base = today_entry or (days[0] if days else None)
-
-    rt = _num(rw.get("temperature"))
-    rinfo = (rw.get("info") or "").strip()
-    if rinfo in ("", "-", "9999"):
-        rinfo = base["text"] if base else "多云"
 
     warn = real.get("warn") or {}
     warn_text = ""
@@ -523,13 +623,13 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
             "kind": kind_from_info(rinfo),
         },
         "today": {
-            "tmax_c": base["tmax_c"] if base else (rt if rt is not None else 0.0),
-            "tmin_c": base["tmin_c"] if base else 0.0,
-            "precip_mm": base["precip_mm"] if base else 0.0,
-            "text": base["text"] if base else rinfo,
-            "kind": base["kind"] if base else kind_from_info(rinfo),
+            "tmax_c": today_max,
+            "tmin_c": today_min,
+            "precip_mm": precip_today,
+            "text": rinfo,
+            "kind": kind_from_info(rinfo),
         },
-        "precip_today_mm": round((base["precip_mm"] if base else 0.0), 1),
+        "precip_today_mm": round(precip_today, 1),
         "humidity": humidity,
         "sunrise": sunrise,
         "sunset": sunset,
@@ -538,6 +638,7 @@ def build_model(raw: dict, cfg: dict, now: datetime) -> dict:
         "lunar_year": lunar_year,
         "warn_text": warn_text,
         "days": days,
+        "trend_days": trend_days,
         "stale": False,
     }
 
@@ -668,6 +769,123 @@ def _fit_font(cfg: dict, text: str, size: int, max_w: int) -> ImageFont.FreeType
     return f
 
 
+def _map_temp_y(value: float, values: list[float], top: float, bottom: float) -> float:
+    lo, hi = min(values), max(values)
+    if hi - lo < 1e-9:
+        return (top + bottom) / 2.0
+    return bottom - (value - lo) / (hi - lo) * (bottom - top)
+
+
+def _smooth_curve(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Monotone cubic Hermite curve through *points* (no overshoot)."""
+    n = len(points)
+    if n < 3:
+        return list(points)
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    dx = [xs[i + 1] - xs[i] for i in range(n - 1)]
+    slopes = [(ys[i + 1] - ys[i]) / dx[i] for i in range(n - 1)]
+    tang = [0.0] * n
+    tang[0] = slopes[0]
+    tang[-1] = slopes[-1]
+    for i in range(1, n - 1):
+        if slopes[i - 1] * slopes[i] > 0:
+            tang[i] = (slopes[i - 1] + slopes[i]) / 2.0
+    for i in range(n - 1):
+        if abs(slopes[i]) < 1e-9:
+            tang[i] = tang[i + 1] = 0.0
+        else:
+            a = tang[i] / slopes[i]
+            b = tang[i + 1] / slopes[i]
+            hyp = math.hypot(a, b)
+            if hyp > 3:
+                a *= 3 / hyp
+                b *= 3 / hyp
+                tang[i] = a * slopes[i]
+                tang[i + 1] = b * slopes[i]
+    out = []
+    for i in range(n - 1):
+        x0, x1 = xs[i], xs[i + 1]
+        y0, y1 = ys[i], ys[i + 1]
+        h = x1 - x0
+        steps = 16
+        for k in range(steps):
+            u = k / steps
+            u2, u3 = u * u, u * u * u
+            h00 = 2 * u3 - 3 * u2 + 1
+            h10 = u3 - 2 * u2 + u
+            h01 = -2 * u3 + 3 * u2
+            h11 = u3 - u2
+            y = h00 * y0 + h10 * h * tang[i] + h01 * y1 + h11 * h * tang[i + 1]
+            out.append((x0 + u * h, y))
+    out.append(points[-1])
+    return out
+
+
+def _draw_curve(d: ImageDraw.ImageDraw, pts: list[tuple[float, float]], width: int = 5, dashed: bool = False, dash: float = 14, gap: float = 9):
+    if len(pts) < 2:
+        return
+    if not dashed:
+        d.line(pts, fill=0, width=width, joint="curve")
+        return
+    on = True
+    phase = 0.0
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        seg = math.hypot(x1 - x0, y1 - y0)
+        if seg <= 0:
+            continue
+        pos = 0.0
+        while pos < seg:
+            limit = dash if on else gap
+            step = min(seg - pos, limit - phase)
+            t0 = pos / seg
+            t1 = (pos + step) / seg
+            if on:
+                d.line(
+                    (
+                        x0 + (x1 - x0) * t0,
+                        y0 + (y1 - y0) * t0,
+                        x0 + (x1 - x0) * t1,
+                        y0 + (y1 - y0) * t1,
+                    ),
+                    fill=0,
+                    width=width,
+                )
+            pos += step
+            phase += step
+            if phase >= limit - 1e-6:
+                phase = 0.0
+                on = not on
+
+
+def _trend_days_for_render(model: dict, now: datetime) -> list[dict]:
+    td = [x for x in (model.get("trend_days") or []) if isinstance(x, dict)][:4]
+    if td:
+        return td
+    # Backward compatibility for older normalized model JSON without trend_days.
+    out = []
+    today = model.get("today") or {}
+    if today.get("tmax_c") is not None and today.get("tmin_c") is not None:
+        out.append(
+            {
+                "label": "今天",
+                "month": now.month,
+                "day": now.day,
+                "text": today.get("text") or "",
+                "kind": today.get("kind") or "partly",
+                "tmax_c": today["tmax_c"],
+                "tmin_c": today["tmin_c"],
+                "wind_day": "",
+                "wind_night": "",
+            }
+        )
+    for day in model.get("days") or []:
+        if len(out) >= 4:
+            break
+        out.append(day)
+    return out
+
+
 def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_since: str = "", battery: dict | None = None) -> tuple[Image.Image, Image.Image]:
     img = Image.new("L", (W, H), 255)
     d = ImageDraw.Draw(img)
@@ -731,31 +949,31 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
     # ---- big current temperature
     cur = model["current"]
     temp_txt = fmt_temp(cur["temp_c"])
-    tf = font(cfg, 400)
+    tf = font(cfg, 280)
     while tf.getlength(temp_txt) > 790 and tf.size > 220:
         tf = font(cfg, tf.size - 10)
-    d.text((56, 196), temp_txt, font=tf, fill=0, anchor="lt")
+    d.text((56, 190), temp_txt, font=tf, fill=0, anchor="lt")
 
     # ---- condition block (right of temperature)
     kind = cur.get("kind") or "partly"
     cond_txt = cur.get("text") or "多云"
-    tile = icon_image(kind, 190, True)
-    img.paste(tile, (872, 204))
+    tile = icon_image(kind, 160, True)
+    img.paste(tile, (890, 200))
     d = ImageDraw.Draw(img)
-    cond_f = _fit_font(cfg, cond_txt, 136, 300)
-    d.text((1084, 206), cond_txt, font=cond_f, fill=0, anchor="lt")
+    cond_f = _fit_font(cfg, cond_txt, 110, 300)
+    d.text((1084, 204), cond_txt, font=cond_f, fill=0, anchor="lt")
     feel = cur.get("feels_c")
     feel_txt = f"体感 {fmt_temp(feel)}" if feel is not None else "体感 --"
-    d.text((1084, 392), feel_txt, font=_fit_font(cfg, feel_txt, 62, 300), fill=0, anchor="lt")
+    d.text((1084, 350), feel_txt, font=_fit_font(cfg, feel_txt, 52, 300), fill=0, anchor="lt")
     hum = model.get("humidity")
     if hum is not None:
         hum_txt = f"湿度 {int(hum)}%"
-        d.text((1084, 460), hum_txt, font=_fit_font(cfg, hum_txt, 56, 300), fill=0, anchor="lt")
+        d.text((1084, 408), hum_txt, font=_fit_font(cfg, hum_txt, 48, 300), fill=0, anchor="lt")
 
     # ---- info rows
     today = model["today"]
     hi_lo = f"今日 最高 {fmt_temp(today['tmax_c'])}   最低 {fmt_temp(today['tmin_c'])}"
-    d.text((L, 524), hi_lo, font=_fit_font(cfg, hi_lo, 78, 1100), fill=0, anchor="lt")
+    d.text((L, 462), hi_lo, font=_fit_font(cfg, hi_lo, 64, 1280), fill=0, anchor="lt")
 
     wind_txt = wind_text(cur)
     sun_parts = []
@@ -765,46 +983,77 @@ def render(model: dict, cfg: dict, now: datetime, stale: bool = False, stale_sin
         sun_parts.append(f"日落 {model['sunset']}")
     if sun_parts:
         wind_txt += "    " + "  ".join(sun_parts)
-    d.text((L, 624), wind_txt, font=_fit_font(cfg, wind_txt, 58, 1280), fill=0, anchor="lt")
+    d.text((L, 534), wind_txt, font=_fit_font(cfg, wind_txt, 50, 1280), fill=0, anchor="lt")
 
     rain_txt = f"今日降水 {float(model.get('precip_today_mm', 0.0)):.1f} mm"
     if model.get("warn_text"):
         rain_txt += f"    {model['warn_text']}"
-    d.text((L, 696), rain_txt, font=_fit_font(cfg, rain_txt, 58, 1280), fill=0, anchor="lt")
+    d.text((L, 596), rain_txt, font=_fit_font(cfg, rain_txt, 50, 1280), fill=0, anchor="lt")
 
-    d.rectangle((L, 768, R, 774), fill=0)
+    d.rectangle((L, 656, R, 662), fill=0)
 
-    # ---- 3-day strip
-    days = model.get("days", [])[:3]
-    col_w = (R - L) // 3
-    max_day_w = col_w - 28
-    for i, day in enumerate(days):
-        x0 = L + i * col_w
-        if i:
-            d.rectangle((x0 - 14, 780, x0 - 8, 1026), fill=0)
-        dkind = day.get("kind") or "partly"
-        dtxt = day.get("text") or "多云"
-        head = f"{day.get('label', '')} {day.get('month', 0)}/{day.get('day', 0)}"
-        d.text((x0, 780), head, font=_fit_font(cfg, head, 44, max_day_w), fill=0, anchor="lt")
-        dtile = icon_image(dkind, 76, True)
-        img.paste(dtile, (x0, 826))
-        d = ImageDraw.Draw(img)
-        d.text((x0 + 90, 836), dtxt, font=_fit_font(cfg, dtxt, 50, col_w - 106), fill=0, anchor="lt")
-        hl = f"高 {fmt_temp(day['tmax_c'])}  低 {fmt_temp(day['tmin_c'])}"
-        d.text((x0, 904), hl, font=_fit_font(cfg, hl, 40, max_day_w), fill=0, anchor="lt")
-        wd = day.get("wind_day")
-        wn = day.get("wind_night")
-        if wd is not None or wn is not None:
-            if wd:
-                line = f"白天 {wd}"
-                d.text((x0, 948), line, font=_fit_font(cfg, line, 38, max_day_w), fill=0, anchor="lt")
-            if wn:
-                line = f"夜间 {wn}"
-                d.text((x0, 988), line, font=_fit_font(cfg, line, 38, max_day_w), fill=0, anchor="lt")
-        else:
-            legacy = day.get("wind") or ""
-            if legacy:
-                d.text((x0, 948), legacy, font=_fit_font(cfg, legacy, 38, max_day_w), fill=0, anchor="lt")
+    # ---- 4-day temperature trend chart (今天/明天/后天/大后天)
+    trend = _trend_days_for_render(model, now)
+    n = len(trend)
+    if n:
+        col_w = (R - L) // n
+        centers = [L + int((i + 0.5) * col_w) for i in range(n)]
+        max_day_w = col_w - 28
+        for i, day in enumerate(trend):
+            x0 = L + i * col_w
+            if i:
+                d.rectangle((x0 - 14, 668, x0 - 8, 772), fill=0)
+            head = f"{day.get('label', '')} {day.get('month', 0)}/{day.get('day', 0)}"
+            d.text((centers[i], 668), head, font=_fit_font(cfg, head, 42, max_day_w), fill=0, anchor="mt")
+            dtxt = day.get("text") or "多云"
+            dkind = day.get("kind") or "partly"
+            icon_sz = 54
+            cfont = _fit_font(cfg, dtxt, 44, max_day_w - icon_sz - 8)
+            tw = cfont.getlength(dtxt)
+            total = icon_sz + 8 + tw
+            sx = int(round(centers[i] - total / 2))
+            dtile = icon_image(dkind, icon_sz, True)
+            img.paste(dtile, (sx, 716))
+            d = ImageDraw.Draw(img)
+            d.text((sx + icon_sz + 8, 722), dtxt, font=cfont, fill=0, anchor="lt")
+
+        highs = [float(day["tmax_c"]) for day in trend]
+        lows = [float(day["tmin_c"]) for day in trend]
+        high_pts = [(centers[i], _map_temp_y(highs[i], highs, 820, 848)) for i in range(n)]
+        low_pts = [(centers[i], _map_temp_y(lows[i], lows, 864, 892)) for i in range(n)]
+        if n >= 2:
+            _draw_curve(d, _smooth_curve(high_pts), width=5, dashed=False)
+            _draw_curve(d, _smooth_curve(low_pts), width=5, dashed=True, dash=14, gap=9)
+
+        for i, day in enumerate(trend):
+            hi = f"高 {fmt_temp(day['tmax_c'])}"
+            d.text((centers[i], 776), hi, font=_fit_font(cfg, hi, 36, max_day_w), fill=0, anchor="mt")
+            x, y = high_pts[i]
+            r = 6
+            d.ellipse((x - r, y - r, x + r, y + r), fill=0)
+            lo = f"低 {fmt_temp(day['tmin_c'])}"
+            d.text((centers[i], 900), lo, font=_fit_font(cfg, lo, 36, max_day_w), fill=0, anchor="mt")
+            x, y = low_pts[i]
+            s = 5
+            d.rectangle((x - s, y - s, x + s, y + s), fill=0)
+
+        for i, day in enumerate(trend):
+            x0 = L + i * col_w
+            if i:
+                d.rectangle((x0 - 14, 940, x0 - 8, 1022), fill=0)
+            wd = day.get("wind_day")
+            wn = day.get("wind_night")
+            if wd is None and wn is None:
+                legacy = day.get("wind") or ""
+                if legacy:
+                    d.text((centers[i], 944), legacy, font=_fit_font(cfg, legacy, 36, max_day_w), fill=0, anchor="mt")
+            else:
+                if wd:
+                    line = f"白天 {wd}"
+                    d.text((centers[i], 944), line, font=_fit_font(cfg, line, 36, max_day_w), fill=0, anchor="mt")
+                if wn:
+                    line = f"夜间 {wn}"
+                    d.text((centers[i], 982), line, font=_fit_font(cfg, line, 36, max_day_w), fill=0, anchor="mt")
 
     # ---- footer
     if low_warning:
@@ -1227,6 +1476,10 @@ def cmd_preview(args, cfg: dict):
             "days": [
                 (x["label"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"]), x.get("wind_day", ""), x.get("wind_night", ""))
                 for x in model["days"]
+            ],
+            "trend_days": [
+                (x["label"], x["date"], x["text"], fmt_temp(x["tmax_c"]), fmt_temp(x["tmin_c"]), x.get("wind_day", ""), x.get("wind_night", ""))
+                for x in model.get("trend_days", [])
             ],
         },
         ensure_ascii=False,
